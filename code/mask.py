@@ -289,7 +289,48 @@ class AstronomicalMaskTool:
         
         return contours
     
-    def visualize_interactive(self, colormap_per_mask=None):
+    def find_region_maxima(self, mask, description="Final_Area_Max"):
+        """
+        Find the maximum value point in each connected region of the mask
+        
+        Parameters:
+        -----------
+        mask : ndarray
+            Boolean mask array
+        description : str
+            Description for this maxima detection
+            
+        Returns:
+        --------
+        maxima_coords : list of tuples
+            List of (x, y, value) for each region's maximum
+        """
+        # Label connected regions
+        labeled_regions, num_regions = ndimage.label(mask)
+        
+        maxima_coords = []
+        
+        for region_id in range(1, num_regions + 1):
+            region_mask = (labeled_regions == region_id)
+            ys, xs = np.where(region_mask)
+            
+            if len(xs) == 0:
+                continue
+            
+            # Find the maximum value in this region
+            region_values = self.data[ys, xs]
+            max_idx = np.argmax(region_values)
+            max_value = region_values[max_idx]
+            max_x = xs[max_idx]
+            max_y = ys[max_idx]
+            
+            maxima_coords.append((max_x, max_y, max_value))
+        
+        print(f"\n{description}: Found {len(maxima_coords)} regional maxima")
+        
+        return maxima_coords
+    
+    def visualize_interactive(self, colormap_per_mask=None, show_maxima=None):
         """
         Create interactive visualization with checkboxes to toggle masks
         
@@ -298,6 +339,8 @@ class AstronomicalMaskTool:
         colormap_per_mask : list of str, optional
             List of colormaps for each mask. If None, uses default colors.
             Suggested: ['Reds', 'Blues', 'Greens', 'Purples', 'Oranges']
+        show_maxima : list of int, optional
+            List of mask indices for which to show regional maxima points
         """
         if len(self.mask_history) == 0:
             print("No masks created yet. Create a mask first.")
@@ -326,6 +369,17 @@ class AstronomicalMaskTool:
         
         # Storage for visualization elements
         self.mask_overlays = []
+        self.maxima_scatters = []
+        
+        # Calculate maxima for masks if requested
+        maxima_data = {}
+        if show_maxima is not None:
+            for idx in show_maxima:
+                if idx < len(self.mask_history):
+                    mask = self.mask_history[idx]
+                    desc = self.mask_descriptions[idx]
+                    maxima_coords = self.find_region_maxima(mask, f"{desc}_Maxima")
+                    maxima_data[idx] = maxima_coords
         
         # Create overlays for each mask with different colors
         for idx, (mask, desc) in enumerate(zip(self.mask_history, self.mask_descriptions)):
@@ -336,11 +390,28 @@ class AstronomicalMaskTool:
                               cmap=cmap, alpha=0.4, vmin=0, vmax=1)
             overlay.set_visible(False)
             self.mask_overlays.append(overlay)
-        
+            
+            # Add maxima points if available
+            if idx in maxima_data:
+                coords = maxima_data[idx]
+                if coords:
+                    xs = [c[0] for c in coords]
+                    ys = [c[1] for c in coords]
+                    scatter = ax.scatter(xs, ys, c='cyan', s=150, marker='o', 
+                                       edgecolors='blue', linewidths=2.5, 
+                                       alpha=0.8, zorder=10)
+                    scatter.set_visible(False)
+                    self.maxima_scatters.append((idx, scatter))
+            
         # Create checkboxes
-        rax = plt.axes([0.05, 0.4, 0.22, 0.35])
-        labels = [f"{desc}\n({np.sum(mask)} px)" 
-                 for desc, mask in zip(self.mask_descriptions, self.mask_history)]
+        rax = plt.axes([0.05, 0.35, 0.22, 0.4])
+        labels = []
+        for idx, (desc, mask) in enumerate(zip(self.mask_descriptions, self.mask_history)):
+            label = f"{desc}\n({np.sum(mask)} px)"
+            if idx in maxima_data:
+                label += f"\n+ Maxima ({len(maxima_data[idx])})"
+            labels.append(label)
+        
         visibility = [False for _ in range(len(self.mask_history))]
         
         # Don't show any mask by default - let user choose
@@ -354,6 +425,11 @@ class AstronomicalMaskTool:
             # Toggle overlay
             self.mask_overlays[idx].set_visible(not self.mask_overlays[idx].get_visible())
             
+            # Toggle maxima scatter if it exists
+            for scatter_idx, scatter in self.maxima_scatters:
+                if scatter_idx == idx:
+                    scatter.set_visible(not scatter.get_visible())
+            
             plt.draw()
         
         check.on_clicked(toggle_mask)
@@ -364,9 +440,11 @@ class AstronomicalMaskTool:
         for idx, desc in enumerate(self.mask_descriptions):
             color = color_names[idx % len(color_names)]
             info_lines.append(f"- {color}: {desc}")
+            if idx in maxima_data:
+                info_lines.append(f"  • Cyan dots = region maxima")
         info_text = "\n".join(info_lines)
         
-        plt.figtext(0.05, 0.12, info_text, fontsize=8, 
+        plt.figtext(0.05, 0.08, info_text, fontsize=8, 
                    bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
         
         plt.show()
@@ -509,12 +587,14 @@ if __name__ == "__main__":
     print("Tips:")
     print("- Check 'Simple_Threshold_10k' to see all pixels > 10k (Yellow/Red)")
     print("- Check 'Smart_Elongation3_Peak40k' to see refined mask (Blue)")
+    print("  • Cyan dots show the maximum value point in each masked region")
     print("- Check both to see the difference!")
     print("- Blue regions that don't overlap with Yellow/Red = false positives removed")
     print("- Yellow/Red regions without Blue = regions that passed the smart filter")
     print("\nClose the window to end the program.")
     
-    tool.visualize_interactive()
+    # Visualize with maxima points shown for the smart mask (index 1)
+    tool.visualize_interactive(show_maxima=[1])
     
     # Optional: Create a difference mask to see what was filtered out
     print("\n" + "="*60)
