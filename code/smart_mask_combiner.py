@@ -153,13 +153,58 @@ class SmartMaskCombiner:
         
         return n_masked_sources
     
-    def visualize(self):
-        """可视化对比结果"""
+    def visualize(self, mode='full'):
+        """
+        可视化对比结果
+        
+        Parameters:
+        -----------
+        mode : str
+            'full' - 4张图完整对比（慢）
+            'simple' - 只显示final mask（快）
+        """
         if self.final_mask is None:
             print("Error: Please run filter_sources_by_mask() first!")
             return
         
-        # 创建2x2子图
+        if mode == 'simple':
+            # 简单模式：只显示final mask
+            fig, ax = plt.subplots(1, 1, figsize=(12, 10))
+            
+            # 显示原始图像 + 最终mask轮廓（红色）
+            im = ax.imshow(self.data, cmap='gray', origin='lower',
+                          vmin=self.vmin, vmax=self.vmax, interpolation='nearest')
+            ax.set_title(f'Final Mask (Smart Combined)\n({len(self.masked_sources)} sources masked, threshold={self.threshold})', 
+                        fontsize=14, fontweight='bold')
+            ax.set_xlabel('X (pixels)', fontsize=12)
+            ax.set_ylabel('Y (pixels)', fontsize=12)
+            
+            # 绘制final mask的轮廓（红色）
+            contours_final = measure.find_contours(self.final_mask.astype(np.uint8), level=0.5)
+            for contour in contours_final:
+                ax.plot(contour[:, 1], contour[:, 0], 'red', linewidth=1.5, alpha=0.9)
+            
+            plt.colorbar(im, ax=ax, label='Pixel Value')
+            
+            # 添加信息文本
+            info_text = (f"Masked sources: {len(self.masked_sources)}\n"
+                        f"Masked pixels: {np.sum(self.final_mask)} ({100*np.sum(self.final_mask)/self.final_mask.size:.3f}%)\n"
+                        f"Detection threshold: {self.threshold}")
+            ax.text(0.02, 0.98, info_text, transform=ax.transAxes,
+                   fontsize=11, verticalalignment='top',
+                   bbox=dict(boxstyle='round', facecolor='white', alpha=0.85))
+            
+            plt.tight_layout()
+            
+            # 保存图像
+            output_file = os.path.splitext(self.fits_file)[0] + f'_smart_combined_final_t{self.threshold}.png'
+            plt.savefig(output_file, dpi=150, bbox_inches='tight')
+            print(f"\n✓ Visualization saved: {output_file}")
+            
+            plt.show()
+            return
+        
+        # 完整模式：创建2x2子图
         fig, axes = plt.subplots(2, 2, figsize=(18, 16))
         
         # 图1: 原始图像 + input mask轮廓（黄色）
@@ -318,6 +363,19 @@ def main():
     print("  → Result: Only mask sources that contain artifacts")
     print("="*60)
     
+    # 询问是否需要可视化
+    print("\nVisualization options:")
+    print("  1. Skip visualization (fastest - only save mask files)")
+    print("  2. Simple visualization (fast - only final mask, 1 figure)")
+    print("  3. Full visualization (slowest - 4-panel comparison)")
+    print("="*60)
+    
+    while True:
+        viz_choice = input("\nEnter your choice (1, 2, or 3): ").strip()
+        if viz_choice in ['1', '2', '3']:
+            break
+        print("Invalid input. Please enter 1, 2, or 3.")
+    
     # 创建工具
     threshold = 3500  # 可以修改
     combiner = SmartMaskCombiner(fits_file, binary_mask_file, threshold=threshold)
@@ -328,11 +386,18 @@ def main():
     # 步骤2：过滤源（只保留包含mask的源）
     combiner.filter_sources_by_mask()
     
-    # 步骤3：可视化
-    combiner.visualize()
-    
-    # 步骤4：保存结果
+    # 步骤3：保存结果（快速）
     combiner.save_mask()
+    
+    # 步骤4：可视化（可选）
+    if viz_choice == '1':
+        print("\n✓ Skipping visualization for faster execution")
+    elif viz_choice == '2':
+        print("\nGenerating simple visualization (final mask only)...")
+        combiner.visualize(mode='simple')
+    elif viz_choice == '3':
+        print("\nGenerating full visualization (this may take a while for many sources)...")
+        combiner.visualize(mode='full')
     
     print(f"\n{'='*60}")
     print(f"Smart masking complete!")
